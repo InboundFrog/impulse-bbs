@@ -89,7 +89,8 @@ pub fn parse_rep(b: &[u8]) -> Vec<Reply> {
 
 impl Session {
     fn qwk_dir(&self) -> io::Result<std::path::PathBuf> {
-        let d = self.cfg().data_path.join("qwk").join(self.node.to_string());
+        // absolute: zip/unzip run with this as their cwd, so a relative data_path would not resolve
+        let d = std::path::absolute(self.cfg().data_path.join("qwk").join(self.node.to_string()))?;
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d)?;
         Ok(d)
@@ -110,7 +111,7 @@ impl Session {
         }
         let mso = self.mso();
         for b in self.boards() {
-            let board = c.boards[b].clone();
+            let board = self.board_at(b)?;
             if self.user.no_scan.contains(&board.file) || (!board.password.is_empty() && !self.board_pw.contains(&board.file)) {
                 continue;
             }

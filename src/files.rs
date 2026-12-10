@@ -58,7 +58,7 @@ impl Session {
     }
 
     fn fbase_ok(&mut self, b: usize) -> io::Result<bool> {
-        let fb = self.cfg().fbases[b].clone();
+        let fb = self.fb(b)?;
         if fb.password.is_empty() || self.fbase_pw.contains(&fb.file) {
             return Ok(true);
         }
@@ -98,7 +98,7 @@ impl Session {
                 }
                 self.fbase = list[n - 1];
                 self.user.last_fbase = self.fbase;
-                let name = self.cfg().fbases[self.fbase].name.clone();
+                let name = self.fb(self.fbase)?.name;
                 self.sprompt("|U1Joined |U3")?;
                 self.out(&name)?;
                 self.nl()
@@ -136,7 +136,7 @@ impl Session {
             self.sprompt("|NL|U1Toggle new file scan of which base |U2(|U3*|U2=scanned, Enter quits)|U1? |U3")?;
             let Ok(n @ 1..) = self.input(3)?.parse::<usize>() else { return Ok(()) };
             let Some(&b) = list.get(n - 1) else { return Ok(()) };
-            let file = self.cfg().fbases[b].file.clone();
+            let file = self.fb(b)?.file;
             match self.user.no_fscan.iter().position(|f| *f == file) {
                 Some(i) => {
                     self.user.no_fscan.remove(i);
@@ -256,7 +256,7 @@ impl Session {
             let mut first = true;
             while i < items.len() && lines < page {
                 let (b, f) = &items[i];
-                let fb = self.cfg().fbases[*b].clone();
+                let fb = self.fb(*b)?;
                 if *b != base || first {
                     self.file_header(&fb)?;
                     base = *b;
@@ -325,7 +325,7 @@ impl Session {
 
     /// Files in base `b` this user can see, matching `keep`.
     fn base_files(&self, b: usize, keep: impl Fn(&FileRec) -> bool) -> io::Result<Items> {
-        let file = self.cfg().fbases[b].file.clone();
+        let file = self.fb(b)?.file;
         Ok(self.sh.db().files(&file)?.into_iter().filter(|f| self.can_see_file(f) && keep(f)).map(|f| (b, f)).collect())
     }
 
@@ -357,7 +357,7 @@ impl Session {
     fn search_all(&mut self, keep: impl Fn(&Self, usize, &FileRec) -> bool) -> io::Result<()> {
         let mut items = Items::new();
         for b in self.fbases() {
-            let fb = self.cfg().fbases[b].clone();
+            let fb = self.fb(b)?;
             if !fb.password.is_empty() && !self.fbase_pw.contains(&fb.file) {
                 continue;
             }
@@ -399,7 +399,7 @@ impl Session {
         let since = self.new_date.clone();
         let shown = if since.is_empty() { "your first call" } else { &since };
         self.sprint(&format!("|NL|U1Scanning for files uploaded since |U3{shown}|U1..."))?;
-        self.search_all(|s, b, f| f.date >= since && !s.user.no_fscan.contains(&s.cfg().fbases[b].file))
+        self.search_all(|s, b, f| f.date >= since && s.cfg().fbases.get(b).is_some_and(|fb| !s.user.no_fscan.contains(&fb.file)))
     }
 
     /// `FP` (pointdate): set the new-scan date for this call.
@@ -443,7 +443,7 @@ impl Session {
 
     /// `I` in a listing (fileinfo).
     fn file_info(&mut self, (b, f): &(usize, FileRec)) -> io::Result<()> {
-        let fb = self.cfg().fbases[*b].clone();
+        let fb = self.fb(*b)?;
         self.nl()?;
         self.out_field("Name", &f.name)?;
         self.out_field("Desc", &f.desc)?;
@@ -473,7 +473,7 @@ impl Session {
 
     /// `T` in a listing: show a text file.
     fn type_file(&mut self, (b, f): &(usize, FileRec)) -> io::Result<()> {
-        let fb = self.cfg().fbases[*b].clone();
+        let fb = self.fb(*b)?;
         let Ok(bytes) = std::fs::read(file_path(&fb, &f.name)) else { return self.sprint("|12File is not available.") };
         let text: String = bytes.iter().map(|&b| b as char).collect();
         self.nl()?;
@@ -486,7 +486,7 @@ impl Session {
 
     /// `FV` (lfii) / `V` in a listing: an archive's contents.
     fn view_file(&mut self, (b, f): &(usize, FileRec)) -> io::Result<()> {
-        let fb = self.cfg().fbases[*b].clone();
+        let fb = self.fb(*b)?;
         let p = file_path(&fb, &f.name);
         if !p.exists() {
             return self.sprint("|12File is not available.");
@@ -574,7 +574,7 @@ impl Session {
 
     /// Can this file be downloaded at all (okdl)?
     fn ok_dl(&mut self, (b, f): &(usize, FileRec)) -> io::Result<bool> {
-        let fb = self.cfg().fbases[*b].clone();
+        let fb = self.fb(*b)?;
         let why = if f.unvalidated && !self.acs(&self.cfg().see_unval_acs) {
             "That file has not been validated yet."
         } else if !file_path(&fb, &f.name).exists() {
@@ -644,6 +644,9 @@ impl Session {
             return Ok(());
         }
         let cfg = self.cfg();
+        if let Some((b, _)) = ok.iter().find(|(b, _)| *b >= cfg.fbases.len()) {
+            return Err(io::Error::other(format!("file base {b} no longer exists")));
+        }
         let charged: Vec<&(usize, FileRec)> = ok.iter().filter(|(b, _)| !self.free_dl(&cfg.fbases[*b])).collect();
         let k: u64 = charged.iter().map(|(_, f)| f.size / 1024).sum();
         if !self.ratio_ok(charged.len() as u32, k) {
@@ -722,7 +725,7 @@ impl Session {
     fn batch_items(&self) -> io::Result<Items> {
         let mut v = Items::new();
         for (b, name) in &self.batch {
-            let file = self.cfg().fbases[*b].file.clone();
+            let file = self.fb(*b)?.file;
             if let Some(f) = self.sh.db().files(&file)?.into_iter().find(|f| f.name == *name) {
                 v.push((*b, f));
             }
@@ -738,7 +741,7 @@ impl Session {
         }
         self.sprint("|NL|U3  # |U1File name     Size    Base")?;
         for (i, (b, f)) in items.iter().enumerate() {
-            let base = self.cfg().fbases[*b].name.clone();
+            let base = self.fb(*b)?.name;
             self.sprompt(&format!("|U2{:>3} |U3", i + 1))?;
             self.out(&format!("{:<12} {:>7}  {base}", f.name, size_str(f.size)))?;
             self.nl()?;
@@ -1036,7 +1039,7 @@ impl Session {
         let list = self.list_fbases()?;
         self.sprompt("|NL|U1Move to which base? |U3")?;
         let Ok(n @ 1..) = self.input(3)?.parse::<usize>() else { return Ok(()) };
-        let Some(to) = list.get(n - 1).map(|&b| self.cfg().fbases[b].clone()) else { return Ok(()) };
+        let Some(to) = list.get(n - 1).map(|&b| self.fb(b)).transpose()? else { return Ok(()) };
         if to.file == fb.file {
             return Ok(());
         }
