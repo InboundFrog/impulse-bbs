@@ -2,6 +2,7 @@
 //! the text path. `.ISL` files are plain text; anything else is taken to be
 //! ISLC output, where every byte is stored as 255 minus itself.
 
+use crate::doors::sh_quote;
 use crate::session::{Flow, Session, find_ci};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
@@ -82,13 +83,18 @@ impl Isl {
 
     /// `&NAME&` or `&NAME ` becomes the variable's value (Expand).
     fn expand(&self, s: &str) -> String {
+        self.expand_with(s, |v| v)
+    }
+
+    /// `expand`, passing each variable's value through `f` (e.g. shell quoting).
+    fn expand_with(&self, s: &str, f: impl Fn(String) -> String) -> String {
         let mut out = String::new();
         let mut rest = s;
         while let Some(i) = rest.find('&') {
             out.push_str(&rest[..i]);
             let after = &rest[i + 1..];
             let end = after.find(['&', ' ']).unwrap_or(after.len());
-            out.push_str(&self.get(&after[..end]));
+            out.push_str(&f(self.get(&after[..end])));
             rest = if after[end..].starts_with('&') { &after[end + 1..] } else { &after[end..] };
         }
         out + rest
@@ -194,7 +200,9 @@ impl Session {
                 "WRITELN" => self.sprint(&l1)?,
                 "WRITE" => self.sprompt(&l1)?,
                 "EXEC" | "DEXEC" => {
-                    let cl = if cmd == "EXEC" { l1.clone() } else { format!("{p1} {l2}") };
+                    // Re-expand with variables shell-quoted: ASK puts caller input in them.
+                    let q = s.expand_with(s.lines.get(pc - 1).map_or("", |l| l.as_str()), |v| sh_quote(&v));
+                    let cl = if cmd == "EXEC" { parm_line(&q, 1).to_string() } else { format!("{} {}", parm(&q, 1), parm_line(&q, 2)) };
                     let r = self.t.run_external(std::process::Command::new("sh").arg("-c").arg(&cl).current_dir(&s.cwd), true);
                     match r {
                         Ok(st) => {
@@ -477,6 +485,8 @@ mod tests {
         let mut s = Isl { lines: vec![], vars: BTreeMap::new(), stack: vec![], cwd: PathBuf::new(), fin: None, fout: None, error: String::new() };
         s.set("name", "Bob");
         assert_eq!(s.expand("hi &NAME& and &name ok &nope&!"), "hi Bob and Bob ok !");
+        s.set("cmd", "x;id");
+        assert_eq!(s.expand_with("EXEC prog &CMD&", |v| sh_quote(&v)), "EXEC prog 'x;id'");
         s.compare("10", "9");
         assert_eq!(s.get("COMPARE"), ">");
         s.compare("abc", "abd");

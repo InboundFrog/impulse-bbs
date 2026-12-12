@@ -12,7 +12,17 @@ fn split_name(n: &str) -> (&str, &str) {
     n.split_once(' ').unwrap_or((n, ""))
 }
 
-/// Expand `@x` macros in a door command line (process_door).
+/// Quote `v` for `sh -c` unless it is plainly safe. Names and ISL variables are
+/// caller-controlled, so they must never reach the shell raw.
+pub(crate) fn sh_quote(v: &str) -> String {
+    if v.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:,+=%@".contains(c)) {
+        v.to_string()
+    } else {
+        format!("'{}'", v.replace('\'', r"'\''"))
+    }
+}
+
+/// Expand `@x` macros in a door command line (process_door), shell-quoting each value.
 fn expand(cline: &str, m: impl Fn(char) -> Option<String>) -> String {
     let mut out = String::new();
     let mut it = cline.chars();
@@ -22,7 +32,7 @@ fn expand(cline: &str, m: impl Fn(char) -> Option<String>) -> String {
             continue;
         }
         match it.next() {
-            Some(k) => out.push_str(&m(k.to_ascii_uppercase()).unwrap_or_default()),
+            Some(k) => out.push_str(&m(k.to_ascii_uppercase()).map(|v| sh_quote(&v)).unwrap_or_default()),
             None => out.push('@'),
         }
     }
@@ -242,5 +252,8 @@ mod tests {
         };
         assert_eq!(super::expand("door.exe @N @t @Z x@", m), "door.exe BOB 42  x@");
         assert_eq!(super::split_name("JOHN Q SMITH"), ("JOHN", "Q SMITH"));
+        let evil = |_| Some("X; rm -rf ~ $(id) 'q'".to_string());
+        assert_eq!(super::expand("door @N", evil), r"door 'X; rm -rf ~ $(id) '\''q'\'''");
+        assert_eq!(super::sh_quote(""), "");
     }
 }
