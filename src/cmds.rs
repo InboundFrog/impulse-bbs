@@ -6,6 +6,7 @@ use std::io;
 
 impl Session {
     pub fn do_cmd(&mut self, cmd: &str, data: &str) -> io::Result<Flow> {
+        self.clamp_bases();
         let mut k = cmd.chars();
         let (c1, c2) = (k.next().unwrap_or(' '), k.next().unwrap_or(' '));
         match (c1, c2) {
