@@ -130,7 +130,7 @@ impl Session {
 
     /// Asks for the base password once per call.
     fn board_ok(&mut self, b: usize) -> io::Result<bool> {
-        let board = self.cfg().boards[b].clone();
+        let board = self.board_at(b)?;
         if board.password.is_empty() || self.board_pw.contains(&board.file) {
             return Ok(true);
         }
@@ -211,7 +211,7 @@ impl Session {
     }
 
     fn toggle_scan(&mut self, b: usize) -> io::Result<()> {
-        let board = self.cfg().boards[b].clone();
+        let board = self.board_at(b)?;
         self.sprompt(&format!("|NL|U3{}", board.name))?;
         if let Some(i) = self.user.no_scan.iter().position(|f| *f == board.file) {
             self.user.no_scan.remove(i);
@@ -364,10 +364,7 @@ impl Session {
             Ok(n @ 1..) if n <= list.len() && list[n - 1] != from => list[n - 1],
             _ => return Ok(false),
         };
-        let (src, dst) = {
-            let c = self.cfg();
-            (c.boards[from].clone(), c.boards[to].clone())
-        };
+        let (src, dst) = (self.board_at(from)?, self.board_at(to)?);
         {
             let mut db = self.sh.db();
             db.delete_msg(&src.file, m.id)?;
@@ -384,7 +381,7 @@ impl Session {
         if !self.board_ok(b)? {
             return Ok(false);
         }
-        let board = self.cfg().boards[b].clone();
+        let board = self.board_at(b)?;
         let mso = self.mso();
         let load = |s: &Self| -> io::Result<Vec<Msg>> {
             Ok(s.sh.db().msgs(&board.file)?.into_iter().filter(|m| !m.unvalidated || mso || m.from_num == s.unum).collect())
@@ -514,7 +511,7 @@ impl Session {
     }
 
     fn ask_post_here(&mut self, b: usize) -> io::Result<()> {
-        let board = self.cfg().boards[b].clone();
+        let board = self.board_at(b)?;
         let q = self.cfg().strings.post_here.clone();
         if self.can_post(&board) && self.pynq(&q, false)? {
             self.post(b, None)?;
@@ -524,7 +521,7 @@ impl Session {
 
     pub fn newscan(&mut self) -> io::Result<()> {
         for b in self.boards() {
-            let board = self.cfg().boards[b].clone();
+            let board = self.board_at(b)?;
             if self.user.no_scan.contains(&board.file) || (!board.password.is_empty() && !self.board_pw.contains(&board.file)) {
                 continue;
             }
@@ -629,7 +626,7 @@ impl Session {
     }
 
     pub fn post(&mut self, b: usize, reply: Option<&Msg>) -> io::Result<()> {
-        let board = self.cfg().boards[b].clone();
+        let board = self.board_at(b)?;
         if !self.can_post(&board) {
             return self.sprint("|NL|12You can't post on this base.");
         }
@@ -1001,7 +998,7 @@ impl Session {
     /// `MJ` (dopurgepub): go through your own public posts and delete them.
     pub fn purge_posts(&mut self) -> io::Result<()> {
         for b in self.boards() {
-            let board = self.cfg().boards[b].clone();
+            let board = self.board_at(b)?;
             let mine: Vec<Msg> = self.sh.db().msgs(&board.file)?.into_iter().filter(|m| m.from_num == self.unum && !m.permanent).collect();
             for m in mine {
                 self.sprompt(&format!("|NL|U3{}|U1: ", board.name))?;

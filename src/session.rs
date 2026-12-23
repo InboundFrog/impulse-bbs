@@ -145,8 +145,9 @@ pub fn strip_pipes(s: &str) -> String {
 
 /// `peer` is the caller's address or serial device, for the log.
 pub fn run(sh: Arc<Shared>, stream: crate::serial::Link, peer: String, node: usize) {
-    let idle = Duration::from_secs(sh.cfg().idle_timeout_minutes.max(1) * 60);
-    let mut t = match Term::new(stream, idle) {
+    // Until logon, a short idle timeout, so idle connections cannot hold every node.
+    // ponytail: no per-IP cap; a caller sending a key every 2 minutes still holds a node.
+    let mut t = match Term::new(stream, Duration::from_secs(sh.cfg().idle_timeout_minutes.clamp(1, 2) * 60)) {
         Ok(t) => t,
         Err(_) => {
             sh.db().online.remove(&node);
@@ -196,6 +197,13 @@ pub fn run(sh: Arc<Shared>, stream: crate::serial::Link, peer: String, node: usi
     s.logoff();
 }
 
+/// Frees the node even when the session thread panics, so panics cannot use up `max_nodes`.
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.sh.db().online.remove(&self.node);
+    }
+}
+
 impl Session {
     fn main(&mut self) -> io::Result<()> {
         self.cls()?;
@@ -204,6 +212,7 @@ impl Session {
             self.printf("welcome")?;
             self.getuser()?;
         }
+        self.t.idle = Duration::from_secs(self.cfg().idle_timeout_minutes.max(1) * 60);
         self.logon()?;
         let start = self.cfg().start_menu.clone();
         match self.goto_menu(&start)? {
@@ -223,6 +232,24 @@ impl Session {
 
     pub fn cfg(&self) -> Arc<Config> {
         self.sh.cfg()
+    }
+
+    /// File base `b`; an error, not a panic, if the sysop removed it while this caller waited.
+    pub fn fb(&self, b: usize) -> io::Result<crate::config::FBase> {
+        self.cfg().fbases.get(b).cloned().ok_or_else(|| io::Error::other(format!("file base {b} no longer exists")))
+    }
+
+    /// Message board `b`; see [`Session::fb`].
+    pub fn board_at(&self, b: usize) -> io::Result<crate::config::Board> {
+        self.cfg().boards.get(b).cloned().ok_or_else(|| io::Error::other(format!("message base {b} no longer exists")))
+    }
+
+    /// Pull cached base indexes back into range after a sysop edit on another node.
+    pub fn clamp_bases(&mut self) {
+        let c = self.cfg();
+        self.fbase = self.fbase.min(c.fbases.len().saturating_sub(1));
+        self.board = self.board.min(c.boards.len().saturating_sub(1));
+        self.batch.retain(|(b, _)| *b < c.fbases.len());
     }
 
     pub fn log(&self, s: &str) {
@@ -1125,7 +1152,6 @@ impl Session {
             self.save_user();
             self.log(&format!("Logoff after {used} min"));
         }
-        self.sh.db().online.remove(&self.node);
     }
 
     // ---- menus ------------------------------------------------------------

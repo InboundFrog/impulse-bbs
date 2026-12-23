@@ -38,7 +38,8 @@ pub struct Term {
     pub stuffed: std::collections::VecDeque<char>,
     /// Current text attribute (DOS style: low nibble fg, high nibble bg, 0x80 blink).
     pub curco: u8,
-    idle: Duration,
+    /// Longest wait for a key before the caller is dropped.
+    pub idle: Duration,
     /// Output since the last flush, before telnet escaping, for `tap`.
     raw: Vec<u8>,
     pub tap: std::sync::Arc<std::sync::Mutex<Tap>>,
@@ -50,6 +51,8 @@ impl Term {
     pub fn new(s: Link, idle: Duration) -> io::Result<Term> {
         if let Link::Tcp(s) = &s {
             s.set_nodelay(true)?;
+            // a peer that stops reading must not pin this thread and its node forever
+            s.set_write_timeout(Some(Duration::from_secs(60)))?;
         }
         let (telnet, baud) = (s.telnet(), s.baud());
         let mut t = Term {
