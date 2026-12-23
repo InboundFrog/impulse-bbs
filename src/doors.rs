@@ -15,11 +15,7 @@ fn split_name(n: &str) -> (&str, &str) {
 /// Quote `v` for `sh -c` unless it is plainly safe. Names and ISL variables are
 /// caller-controlled, so they must never reach the shell raw.
 pub(crate) fn sh_quote(v: &str) -> String {
-    if v.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:,+=%@".contains(c)) {
-        v.to_string()
-    } else {
-        format!("'{}'", v.replace('\'', r"'\''"))
-    }
+    if v.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:,+=%@".contains(c)) { v.to_string() } else { format!("'{}'", v.replace('\'', r"'\''")) }
 }
 
 /// Expand `@x` macros in a door command line (process_door), shell-quoting each value.
